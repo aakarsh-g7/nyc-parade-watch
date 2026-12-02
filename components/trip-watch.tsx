@@ -246,6 +246,36 @@ function RouteStats({ route, from }: { route: Itinerary; from?: number }) {
   </div>;
 }
 
+function DepartureTime({ time }: { time: number }) {
+  return <time dateTime={new Date(time).toISOString()}>{formatDay(time)} · {formatClock(time)} ET</time>;
+}
+
+function LeaveByEstimate({ time }: { time: Watch["leaveByTime"] }) {
+  if (time === null) return null;
+  return <div className="leave-by-estimate">
+    <span><Clock3 size={14} aria-hidden="true" /> Estimated leave by</span>
+    <DepartureTime time={time} />
+  </div>;
+}
+
+function LeaveByAlert({ alert, time }: { alert: Watch["leaveByAlert"]; time: Watch["leaveByTime"] }) {
+  return <div role="status" aria-atomic="true">
+    {alert && <div className="leave-by-alert">
+      <CircleAlert size={17} aria-hidden="true" />
+      <div>
+        <strong>{alert.status === "earlier" ? "Leave " + alert.minutes + (alert.minutes === 1 ? " minute earlier" : " minutes earlier") :
+          alert.status === "no-route" ? "Arrival goal at risk" : "Leave-by estimate needs a refresh"}</strong>
+        {alert.status === "earlier" && time !== null && <p>
+          Estimated leave by <DepartureTime time={time} />
+        </p>}
+        <p>{alert.cause}</p>
+        {alert.status === "earlier" && alert.alternate && <p>Review the alternate route before leaving.</p>}
+        {alert.status === "no-route" && <p>Current routes fall short of your arrival goal or preferences.</p>}
+      </div>
+    </div>}
+  </div>;
+}
+
 function AutoConsent({ checked, set }: { checked: boolean; set: (value: boolean) => void }) {
   return <label className="auto-consent"><input type="checkbox" checked={checked} onChange={(event) => set(event.target.checked)} />
     <span><strong>Allow automatic rerouting</strong><small>Switch at a stop when a new route fits your limits.</small></span>
@@ -266,6 +296,7 @@ function Itineraries({ watch }: { watch: Watch }) {
       <div className="route-card-head"><span>Arrives at</span><strong>{formatClock(route.arrivesAt)}</strong></div>
       <LineStrip route={route} />
       <RouteStats route={route} />
+      <LeaveByEstimate time={watch.leaveByTime} />
       {tradeoffs.length > 0 && <p className="inline-warning">{tradeoffs.join(" · ")}</p>}
       {impacts[0] && <p className="inline-warning">{impacts[0].alert.title} · {impacts[0].alert.detail}</p>}
     </div>
@@ -318,6 +349,7 @@ function Monitor({ watch }: { watch: Watch }) {
         {trip.paused ? <Play size={14} /> : <Pause size={14} />}{trip.paused ? "Resume" : "Pause"}
       </button>
     </div>
+    <LeaveByAlert alert={watch.leaveByAlert} time={watch.leaveByTime} />
     {watch.change && <div className="change-banner" role="status">
       <div className="change-icon"><Check size={17} /></div>
       <div><strong>{watch.change.automatic ? "Switched to the " : "Route updated to "} {watch.change.line}</strong>
@@ -327,6 +359,9 @@ function Monitor({ watch }: { watch: Watch }) {
     {watch.offer && <div className="offer-banner" role="status">
       <strong>{watch.offer.prompt}</strong>
       <p>{watch.offer.cause}. This route arrives at {formatClock(watch.offer.route.route.arrivesAt)}.</p>
+      {!trip.hasStarted && trip.intent.limits.arriveBy !== null && <p>
+        Estimated leave by <DepartureTime time={watch.offer.route.route.departsAt} />
+      </p>}
       <LineStrip route={watch.offer.route.route} />
       <button className="button secondary" type="button" onClick={watch.acceptOffer} disabled={!trip.atCheckpoint || trip.paused}>
         Use alternate route <ArrowRight size={15} />
@@ -338,11 +373,16 @@ function Monitor({ watch }: { watch: Watch }) {
     <div className="route-card compact-route">
       <div className="route-card-head"><span>Arrives at</span><strong>{formatClock(trip.route.arrivesAt)}</strong></div>
       <LineStrip route={trip.route} />
+      {!watch.leaveByAlert && <LeaveByEstimate time={watch.leaveByTime} />}
     </div>
     <Steps route={trip.route} index={trip.stepIndex} />
     {watch.notice && <p className="feedback" role="status">{watch.notice}</p>}
     {watch.mode === "replay" && <div className="replay-controls" id="replay-controls">
       <div><span className="status-dot amber-dot" /><strong>Replay controls</strong></div>
+      {watch.canSimulateLeaveBy && <button className="button secondary alert-button full" type="button"
+        onClick={watch.simulateLeaveBy} disabled={trip.paused || watch.watchBusy}>
+        <CircleAlert size={16} /> Simulate a pre-trip disruption
+      </button>}
       {canReplayTransfer && <button className="button secondary full" type="button" onClick={watch.reachReplayTransfer}
         disabled={trip.paused}>I’m at Times Square <ArrowRight size={16} /></button>}
       {atTransfer && <button className="button secondary alert-button full" type="button" onClick={watch.simulateDisruption}

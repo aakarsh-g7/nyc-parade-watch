@@ -370,6 +370,20 @@ summary::-webkit-details-marker { display: none; }
 .line-tag.line-walk { color: #4c695d; background: #e4eee5; }
 .route-stats { display: flex; flex-wrap: wrap; gap: 5px 10px; margin-top: 9px; color: #4b6258; font-size: 11px; }
 .route-stats > span { display: inline-flex; align-items: center; gap: 3px; }
+.leave-by-estimate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 3px 8px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid #dae8dc;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.leave-by-estimate > span { display: inline-flex; align-items: center; gap: 5px; }
+.leave-by-estimate time { color: var(--green-dark); font-weight: 700; }
 .inline-warning { color: #8a431f; font-size: 11.5px; line-height: 1.4; margin-top: 7px; }
 .alternative-list { display: grid; gap: 6px; padding-bottom: 9px; }
 .alternative-list > button { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 7px;
@@ -386,7 +400,7 @@ summary::-webkit-details-marker { display: none; }
 .status-dot { border-radius: 50%; width: 7px; height: 7px; background: #2c8b62; flex: 0 0 7px; }
 .muted-dot { background: #82918b; }
 .amber-dot { background: #c27732; }
-.change-banner, .offer-banner {
+.change-banner, .offer-banner, .leave-by-alert {
   display: flex;
   align-items: flex-start;
   gap: 7px;
@@ -399,7 +413,9 @@ summary::-webkit-details-marker { display: none; }
 .change-banner { background: #e7f5e9; border: 1px solid #cce8d3; color: #20563f; }
 .change-icon { flex-shrink: 0; display: grid; place-items: center; color: white; background: #23805d;
   width: 23px; height: 23px; border-radius: 50%; }
-.change-banner p, .offer-banner p { margin-top: 3px; font-size: 11px; }
+.change-banner p, .offer-banner p, .leave-by-alert p { margin-top: 3px; font-size: 11px; }
+.leave-by-alert { background: #fff6e9; border: 1px solid #f0dfc5; color: #69431d; }
+.leave-by-alert time { font-weight: 700; }
 .change-banner .text-button { margin-left: auto; font-size: 11px; }
 .offer-banner { display: block; background: #fff6e9; border: 1px solid #f0dfc5; color: #69431d; }
 .offer-banner .line-strip, .offer-banner .button { margin-top: 6px; }

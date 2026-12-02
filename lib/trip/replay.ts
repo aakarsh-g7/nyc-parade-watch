@@ -39,10 +39,14 @@ function walk(path: Point[], start: number, length: number, instruction: string)
   return { mode: "walk", path, startsAt: start, endsAt: start + 60_000 * length, seconds: 60 * length, instruction };
 }
 
-export function replayRoutes(fromTransfer: boolean, now: number): Itinerary[] {
+export function replayRoutes(fromTransfer: boolean, now: number, arriveBy = false): Itinerary[] {
   const transit: Itinerary[] = ["S", "7"].map((line) => {
     const useShuttle = line === "S";
-    const board = (fromTransfer ? now : replayTransferTime) + (useShuttle ? 2 : 4) * 60_000;
+    // The longer transfer to the 7 needs an earlier departure from 79 St.
+    const scheduled = arriveBy && !fromTransfer;
+    const originDeparture = paradeMorning + (scheduled ? (useShuttle ? 4 : 1) * 60_000 : 0);
+    const firstBoarding = scheduled ? originDeparture + 2 * 60_000 : paradeMorning + 4 * 60_000;
+    const board = (fromTransfer ? now : replayTransferTime) + ((useShuttle ? 2 : 4) + Number(scheduled)) * 60_000;
     const shuttlePath: Point[] = useShuttle
       ? [transferPoint, [-73.98562, 40.75544], [-73.98196, 40.75388], [-73.97994, 40.75302], destinationPoint]
       : [transferPoint, [-73.98587, 40.75499], [-73.98353, 40.75400], [-73.97918, 40.75216], destinationPoint];
@@ -50,10 +54,10 @@ export function replayRoutes(fromTransfer: boolean, now: number): Itinerary[] {
       board, useShuttle ? 2 : 3, useShuttle ? "901" : "725", useShuttle ? "902" : "723", useShuttle ? "#66727a" : "#7b3f97");
     crosstown.fromComplex = "Times Square";
     const entry: Point = [-73.98020, 40.78364];
-    const approach = walk([originPoint, entry], paradeMorning, 2, "Walk to the 79 St subway entrance");
+    const approach = walk([originPoint, entry], originDeparture, 2, "Walk to the 79 St subway entrance");
     const subway = train("1", "79 St", timesSquare.label,
       [entry, [-73.98217, 40.77886], [-73.98369, 40.77357], [-73.98592, 40.76558], transferPoint],
-      paradeMorning + 4 * 60_000, 8, "120", "127", "#d82f43");
+      firstBoarding, 8, "120", "127", "#d82f43");
     const exit = walk([destinationPoint, [-73.97773, 40.75281]], crosstown.endsAt, 1, "Walk to Grand Central Terminal");
     const legs = fromTransfer ? [crosstown, exit] : [approach, subway, crosstown, exit];
     return {
@@ -61,7 +65,7 @@ export function replayRoutes(fromTransfer: boolean, now: number): Itinerary[] {
       pattern: fromTransfer ? "transfer-" + line : "full-" + line,
       mode: "transit",
       legs, path: legs.flatMap(({ path }) => path),
-      departsAt: fromTransfer ? now : paradeMorning,
+      departsAt: fromTransfer ? now : originDeparture,
       arrivesAt: exit.endsAt,
       walkSeconds: fromTransfer ? 60 : 180,
       transfers: fromTransfer ? 0 : 1,

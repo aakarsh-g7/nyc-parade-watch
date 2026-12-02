@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { cityClosures, cityFeed, mtaSource } from "./city";
-import { assessRoute, rankRoutes, replacementFor } from "./policy";
+import { checkLeaveBy, earlierLeaveByMinutes, leaveByTime as eligibleDeparture } from "./leave-by";
+import { assessRoute, feedsPermitSwitch, rankRoutes, replacementFor } from "./policy";
 import {
   replayDeadline, replayDestination, replayOrigin, replayRoutes, replaySnapshot, replayTransferTime, timesSquare,
 } from "./replay";
@@ -24,11 +25,28 @@ export type Trip = {
   walkingSpent: number;
   inPaidArea: boolean;
   atCheckpoint: boolean;
+  hasStarted: boolean;
   optedIn: boolean;
   paused: boolean;
 };
 type Offer = { route: EvaluatedRoute; prompt: string; cause: string };
 type Change = { oldTrip: Trip; cause: string; time: number; automatic: boolean; from: number; to: number; line: string };
+type LeaveByAlert =
+  | { status: "earlier"; minutes: number; cause: string; alternate: boolean }
+  | { status: "no-route" | "unverified"; cause: string };
+type DepartureWatch = { time: number | null; lastConfirmed: number | null; alert: LeaveByAlert | null };
+
+function departureFor(
+  previous: DepartureWatch | null, time: number, cause: string, alternate: boolean,
+): DepartureWatch {
+  const baseline = previous?.lastConfirmed ?? time;
+  const earlier = earlierLeaveByMinutes(baseline, time);
+  const sameMinute = previous?.time != null && Math.floor(previous.time / 60_000) === Math.floor(time / 60_000);
+  const alert: LeaveByAlert | null = earlier
+    ? { status: "earlier", minutes: earlier, cause, alternate }
+    : sameMinute && previous?.alert?.status === "earlier" ? { ...previous.alert, alternate } : null;
+  return { time: !alternate || alert ? time : null, lastConfirmed: earlier ? time : Math.max(baseline, time), alert };
+}
 
 const tabHidden = () => document.visibilityState === "hidden";
 const storageKey = "nyc-parade-walk-transit-preferences";
@@ -85,8 +103,11 @@ function candidateLimits(trip: Trip): TripLimits {
     Math.max(0, limits.maxWalkMinutes - trip.walkingSpent / 60) };
 }
 
-function reasonForLine(route: Itinerary) {
-  const leg = route.legs.find(({ mode }) => mode !== "walk");
+function reasonForLine(route: Itinerary, priorLegs: Itinerary["legs"]) {
+  const rides = route.legs.filter(({ mode }) => mode !== "walk");
+  const priorRides = priorLegs.filter(({ mode }) => mode !== "walk");
+  const leg = rides.find((ride, index) =>
+    ride.mode !== priorRides[index]?.mode || ride.lineId !== priorRides[index]?.lineId) ?? rides[0];
   return leg?.line ? (leg.mode === "bus" ? leg.line + " bus" : leg.line + " train") : "walking";
 }
 
@@ -107,6 +128,7 @@ export function useTripWatch() {
   const [offer, setOffer] = useState<Offer | null>(null);
   const [change, setChange] = useState<Change | null>(null);
   const [notice, setNotice] = useState("");
+  const [departure, setDeparture] = useState<DepartureWatch | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [watchBusy, setWatchBusy] = useState(false);
@@ -116,6 +138,7 @@ export function useTripWatch() {
   const tripRef = useRef<Trip | null>(null);
   const modeRef = useRef<Surface>("replay");
   const snapshotRef = useRef(snapshot);
+  const offerRoute = useRef<Itinerary | null>(null);
   const planRequest = useRef(0);
   const activeCounter = useRef(0);
   const monitorRequest = useRef<number | null>(null);
@@ -137,6 +160,10 @@ export function useTripWatch() {
     void requestJson<Config>("/api/config").then(setConfig).catch(() => setConfig({ browserKey: "", liveReady: false }));
   }, []);
 
+  useEffect(() => {
+    offerRoute.current = offer?.route.route ?? null;
+  }, [offer]);
+
   function rememberPreferences(next: Preferences) {
     setPreferences(next);
     try { window.localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* local preferences are optional */ }
@@ -144,9 +171,11 @@ export function useTripWatch() {
 
   const evaluated = useMemo(() => intent ? rankRoutes(routes, snapshot.alerts, intent.limits) : [], [routes, snapshot, intent]);
   const selected = evaluated.find(({ route }) => route.id === preferredRoute) ?? evaluated[0];
+  const initialDeparture = selected && intent ? eligibleDeparture(selected, intent.limits, clock) : null;
   const activeImpact = useMemo(() => trip ? assessRoute(trip.route, snapshot.alerts, trip.stepIndex) : [], [trip, snapshot]);
 
   function clearWork() {
+    setDeparture(null);
     ++planRequest.current;
     ++activeCounter.current;
     monitorRequest.current = null;
@@ -179,7 +208,7 @@ export function useTripWatch() {
     setOrigin(next === "replay" ? replayOrigin : { label: "" });
     setDestination(next === "replay" ? replayDestination : { label: "" });
     setTiming(next === "replay" ? "arrive" : "now");
-    setArrival(nycDateInput(replayDeadline));
+    setArrival(nycDateInput(next === "replay" ? replayDeadline : Date.now() + 60 * 60_000));
     setClock(next === "replay" ? paradeMorning : Date.now());
     updateSnapshot(next === "replay" ? replaySnapshot(false, paradeMorning) : liveFallback);
   }
@@ -215,7 +244,7 @@ export function useTripWatch() {
     setBusy(true);
     try {
       const [result, freshSnapshot] = mode === "replay"
-        ? [{ routes: replayRoutes(false, now), partial: false }, replaySnapshot(false, now)] as const
+        ? [{ routes: replayRoutes(false, now, deadline !== null), partial: false }, replaySnapshot(false, now)] as const
         : await Promise.all([post<RouteResult>("/api/routes", nextIntent), refreshLive()]);
       if (revision !== planRequest.current) return;
       const eligible = result.routes.filter((route) => preferences.mode === "all" || preferences.mode === route.mode);
@@ -253,11 +282,13 @@ export function useTripWatch() {
       walkingSpent: 0,
       inPaidArea: false,
       atCheckpoint: true,
+      hasStarted: false,
       optedIn: auto,
       paused: false,
     });
     setOffer(null);
     setChange(null);
+    setDeparture({ time: initialDeparture, lastConfirmed: initialDeparture, alert: null });
     setNotice("");
     setError("");
     setFinished(false);
@@ -266,9 +297,12 @@ export function useTripWatch() {
   const apply = useCallback((oldTrip: Trip, replacement: Itinerary, cause: string, automatic: boolean, now: number) => {
     if (tripRef.current !== oldTrip) return;
     updateTrip({ ...oldTrip, route: replacement, stepIndex: 0, atCheckpoint: true });
+    if (!oldTrip.hasStarted && oldTrip.intent.limits.arriveBy !== null) {
+      setDeparture((previous) => departureFor(previous, replacement.departsAt, cause, false));
+    }
     setChange({
       oldTrip, cause, time: now, automatic, from: oldTrip.route.arrivesAt, to: replacement.arrivesAt,
-      line: reasonForLine(replacement),
+      line: reasonForLine(replacement, oldTrip.route.legs.slice(oldTrip.stepIndex)),
     });
     setOffer(null);
     setNotice("");
@@ -281,6 +315,14 @@ export function useTripWatch() {
   ) => {
     const current = tripRef.current;
     if (!current || current.paused || monitorRequest.current !== null) return;
+    const watchingDeparture = !current.hasStarted && current.intent.limits.arriveBy !== null;
+    if (watchingDeparture && !feedsPermitSwitch(fresh, current.route, ...(offerRoute.current ? [offerRoute.current] : []))) {
+      setDeparture((previous) => previous?.alert?.status === "unverified" ? previous :
+        { time: null, lastConfirmed: previous?.lastConfirmed ?? null,
+          alert: { status: "unverified", cause: "Waiting for fresh service data" } });
+      setOffer(null);
+      return;
+    }
     const recentImpacts = assessRoute(current.route, fresh.alerts, current.stepIndex);
     const blocking = recentImpacts.find(({ level }) => level === "block");
     const issue = blocking ?? recentImpacts[0];
@@ -298,7 +340,7 @@ export function useTripWatch() {
     try {
       const limits = candidateLimits(current);
       const recalculation = modeRef.current === "replay"
-        ? { routes: replayRoutes(current.position.label === timesSquare.label, now), partial: false }
+        ? { routes: replayRoutes(current.position.label === timesSquare.label, now, watchingDeparture), partial: false }
         : await post<RouteResult>("/api/routes", {
           origin: current.position, destination: current.intent.destination,
           limits: { ...limits,
@@ -307,6 +349,36 @@ export function useTripWatch() {
         });
       if (tripRef.current !== current || tabHidden()) return;
       const candidates = rankRoutes(recalculation.routes, fresh.alerts, limits);
+      if (watchingDeparture) {
+        const cause = issue?.alert.title ?? "Updated route schedules";
+        const check = checkLeaveBy(current.route, candidates, fresh, limits, now);
+        if (check.status !== "ready") {
+          const status = recalculation.partial ? "unverified" : check.status;
+          setDeparture((previous) => ({ time: null, lastConfirmed: previous?.lastConfirmed ?? null, alert: { status, cause } }));
+          setOffer(null);
+          setNotice("");
+          return;
+        }
+        const alternate = check.candidate.route.pattern !== current.route.pattern;
+        setDeparture((previous) => departureFor(previous, check.time, cause, alternate));
+        if (issueKey) seen.current.add(issueKey);
+        if (!alternate) {
+          updateTrip({ ...current, route: check.candidate.route });
+          setOffer(null);
+          setNotice("");
+          return;
+        }
+        const decision = replacementFor(current.route, [check.candidate], fresh, {
+          optedIn: current.optedIn, atCheckpoint: current.atCheckpoint, confirmedImpact: Boolean(blocking),
+        });
+        if (decision?.apply && snapshotRef.current === fresh) {
+          apply(current, check.candidate.route, cause, true, now);
+        } else {
+          setOffer({ route: check.candidate, prompt: decision?.reason ?? "Review the route change", cause });
+          setNotice("");
+        }
+        return;
+      }
       const outstanding = remaining(current.route, current.stepIndex);
       const currentLines = outstanding.legs.filter(({ mode }) => mode !== "walk").map(({ lineId }) => lineId).join(",");
       const same = candidates.find(({ route }) => {
@@ -348,7 +420,14 @@ export function useTripWatch() {
       }
     } catch (cause) {
       if (tripRef.current === current) {
-        setNotice(cause instanceof Error ? cause.message : "Route refresh is temporarily unavailable.");
+        if (watchingDeparture) {
+          setDeparture((previous) => ({ time: null, lastConfirmed: previous?.lastConfirmed ?? null,
+            alert: { status: "unverified", cause: "Route refresh is temporarily unavailable" } }));
+          setOffer(null);
+          setNotice("");
+        } else {
+          setNotice(cause instanceof Error ? cause.message : "Route refresh is temporarily unavailable.");
+        }
       }
     } finally {
       if (monitorRequest.current === current.id) {
@@ -399,7 +478,7 @@ export function useTripWatch() {
     const current = tripRef.current;
     if (!current) return;
     if (current.atCheckpoint) {
-      updateTrip({ ...current, atCheckpoint: false });
+      updateTrip({ ...current, atCheckpoint: false, hasStarted: true });
       return;
     }
     const leg = current.route.legs[current.stepIndex];
@@ -428,10 +507,12 @@ export function useTripWatch() {
     if (!current || mode !== "replay" || current.paused) return;
     const stepIndex = current.route.legs.findIndex((leg) => leg.from === timesSquare.label);
     if (stepIndex < 0) return;
-    setClock(replayTransferTime);
-    updateSnapshot(replaySnapshot(disrupted, replayTransferTime));
+    const reachedAt = Math.max(clock, current.route.legs[stepIndex - 1]?.endsAt ?? replayTransferTime);
+    setClock(reachedAt);
+    updateSnapshot(replaySnapshot(disrupted, reachedAt));
     updateTrip({
       ...current, position: timesSquare, stepIndex, walkingSpent: 120, inPaidArea: true, atCheckpoint: true,
+      hasStarted: true,
     });
     setNotice("");
   }
@@ -439,11 +520,22 @@ export function useTripWatch() {
   function simulateDisruption() {
     const current = tripRef.current;
     if (mode !== "replay" || !current?.atCheckpoint || current.paused || disrupted || current.position.label !== timesSquare.label) return;
-    const fresh = replaySnapshot(true, replayTransferTime);
+    const fresh = replaySnapshot(true, clock);
     setDisrupted(true);
-    setClock(replayTransferTime);
     updateSnapshot(fresh);
-    void reconsider(fresh, replayTransferTime);
+    void reconsider(fresh, clock);
+  }
+
+  const canSimulateLeaveBy = mode === "replay" && !!trip && !trip.hasStarted && !trip.paused &&
+    !disrupted && !watchBusy && trip.intent.limits.arriveBy !== null &&
+    trip.route.legs.some(({ lineId }) => lineId === "GS");
+
+  function simulateLeaveBy() {
+    if (!canSimulateLeaveBy) return;
+    const fresh = replaySnapshot(true, clock);
+    setDisrupted(true);
+    updateSnapshot(fresh);
+    void reconsider(fresh, clock);
   }
 
   function togglePause() {
@@ -454,13 +546,21 @@ export function useTripWatch() {
   }
 
   function acceptOffer() {
-    if (!offer || !tripRef.current?.atCheckpoint) return;
-    if (assessRoute(offer.route.route, snapshotRef.current.alerts).some(({ level }) => level === "block")) {
+    const current = tripRef.current;
+    if (!offer || !current?.atCheckpoint || current.paused) return;
+    const now = mode === "replay" ? clock : Date.now();
+    const fresh = snapshotRef.current;
+    const limits = candidateLimits(current);
+    const updated = { ...offer.route, impacts: assessRoute(offer.route.route, fresh.alerts) };
+    if (updated.impacts.some(({ level }) => level === "block") ||
+        (!current.hasStarted && limits.arriveBy !== null &&
+          (eligibleDeparture(updated, limits, now) === null || !feedsPermitSwitch(fresh, current.route, updated.route)))) {
       setOffer(null);
       setNotice("Service changed again. Refresh for a new route.");
+      void reconsider(fresh, now, true);
       return;
     }
-    apply(tripRef.current, offer.route.route, offer.cause, false, mode === "replay" ? clock : Date.now());
+    apply(current, updated.route, offer.cause, false, now);
   }
 
   function undo() {
@@ -471,6 +571,8 @@ export function useTripWatch() {
     setChange(null);
     setNotice("Previous route restored. Automatic changes are paused for this trip.");
     const [option] = rankRoutes([current.route], snapshotRef.current.alerts, candidateLimits(change.oldTrip));
+    setDeparture((previous) => previous?.alert?.status === "earlier" ?
+      { ...previous, alert: { ...previous.alert, alternate: true } } : previous);
     setOffer(option ? { route: option, prompt: "Alternate route available", cause: change.cause } : null);
   }
 
@@ -516,6 +618,9 @@ export function useTripWatch() {
   return {
     mode, config, snapshot, origin, destination, timing, arrival, preferences, evaluated, selected, intent,
     trip, auto, offer, change, notice, error, busy, watchBusy, finished, clock, disrupted, activeImpact,
+    leaveByTime: trip ? trip.hasStarted ? null : departure?.time ?? null : initialDeparture,
+    leaveByAlert: trip && !trip.hasStarted ? departure?.alert ?? null : null,
+    canSimulateLeaveBy, simulateLeaveBy,
     selectMode, setOrigin, setDestination, setTiming, setArrival, rememberPreferences, selectRoute: setPreferredRoute,
     plan, start, setAutomatic, boardOrAdvance, reachReplayTransfer, simulateDisruption, togglePause, acceptOffer, undo,
     requestLocation, loadExample, prepareDraft,

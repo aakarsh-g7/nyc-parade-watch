@@ -20,6 +20,8 @@ The first thing I’d measure is how long it takes to get a usable route after a
 
 Find routes, turn on automatic rerouting, and start watching the trip. Mark that you’ve reached Times Square, then simulate a shuttle suspension. The app switches to the 7 train, shows the new arrival time, and lets you undo the change.
 
+To try Leave by alerts, plan an **Arrive by** trip and watch it before you leave. Choose **Simulate a pre-trip disruption** to see the earlier departure time and why it changed. In Live mode, these alerts update in the app while the trip watch is open.
+
 ![Parade replay showing the switch to the 7 train](docs/replay.jpg)
 
 ## the tech stack
