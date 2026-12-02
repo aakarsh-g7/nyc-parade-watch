@@ -4,15 +4,13 @@ A product management project for Macy’s 100th Thanksgiving Day Parade.
 
 ## the problem
 
-NYC gets busy on parade day. People still need to get to work, appointments, or family plans. A street closure or subway change can make a good route fall apart while they’re already on the way. I wanted the app to watch the trip and help people adjust without having to keep checking for updates.
-
-**Scope is walking and public transportation only.** This version covers walking, MTA subway, and local bus trips in NYC.
+NYC gets busy on parade day and people still need to get to work, appointments, or family plans. A street closure or subway change makes a good route fall apart. I wanted the app to watch the trip and help people adjust without having to keep checking for updates. The target scope is walking, subway, and bus trips in NYC.
 
 ## the product decisions
 
-- I started with trips that have an arrival goal. While the app is open, it checks for disruptions on the parts of the trip the rider still has to take, then compares options using their walking and transfer preferences.
+- I started with trips that have an arrival goal. While the app is open, it checks for disruptions on the parts of the trip the rider still has to take and compares options using their walking and transfer preferences.
 - Riders choose whether to allow automatic rerouting. The app can switch at a stop when the data is fresh and the new route fits. It explains the change and gives them an undo button.
-- A calendar or event assistant can surface alerts or fill in a draft trip. The rider reviews it and starts monitoring in the app. That could reach people earlier in their journey. I’d test whether it improves trip completion and whether event organizers or employers would pay for that coverage.
+- A calendar or event assistant can show alerts or fill in a draft trip. The rider reviews it and starts monitoring in the app. 
 
 The first thing I’d measure is how long it takes to get a usable route after a disruption. I’d also check whether riders keep their arrival goal, how many choices they have to make, and how often the app suggests an unnecessary switch.
 
